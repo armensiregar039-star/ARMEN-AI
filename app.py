@@ -343,17 +343,25 @@ if st.button("✨ GENERATE STORY", use_container_width=True):
 
             st.code(str(e))
 
-# MENAMPILKAN HASIL
+# ==========================================
+# MENAMPILKAN HASIL STORY
+# ==========================================
+
 if "hasil_story" in st.session_state:
 
     data = st.session_state["hasil_story"]
 
-st.caption(
-    "AI Engine: "
-    + st.session_state.get("model_aktif", "Tidak diketahui")
-)
     st.markdown("---")
+
     st.header("📖 Hasil ARMN AI")
+
+    st.caption(
+        "AI Engine: "
+        + st.session_state.get(
+            "model_aktif",
+            "Tidak diketahui"
+        )
+    )
 
     st.subheader(data["judul_youtube"])
 
@@ -378,19 +386,22 @@ st.caption(
             st.write("**Visual:**")
             st.write(adegan["visual"])
 
-            st.write("**Prompt gambar:**")
+            st.write("**Prompt Gambar:**")
+
             st.code(
                 adegan["prompt_gambar"],
                 language="text"
             )
 
-            st.write("**Gerakan kamera:**")
+            st.write("**Gerakan Kamera:**")
             st.write(adegan["gerakan_kamera"])
 
     st.markdown("### Deskripsi YouTube")
+
     st.write(data["deskripsi"])
 
     st.markdown("### Penutup")
+
     st.write(data["penutup"])
 
     # DOWNLOAD JSON
