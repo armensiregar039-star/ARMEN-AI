@@ -4,6 +4,89 @@ from google import genai
 import json
 import re
 
+from google.genai import errors
+
+# ==========================================
+# ARMN AI - AUTO GEMINI ENGINE
+# MESIN AI PUSAT
+# ==========================================
+
+MODELS_GEMINI = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite"
+]
+
+
+def auto_gemini_engine(client, prompt):
+
+    daftar_error = []
+
+    # Kode kesalahan yang memungkinkan fallback
+    error_fallback = [
+        404, 408, 429, 500, 502, 503, 504
+    ]
+
+    for model in MODELS_GEMINI:
+
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt
+            )
+
+            if not response.text:
+                raise ValueError(
+                    f"{model} tidak menghasilkan teks."
+                )
+
+            return {
+                "berhasil": True,
+                "model": model,
+                "response": response,
+                "error": daftar_error
+            }
+
+        except errors.APIError as e:
+
+            kode = e.code
+
+            daftar_error.append({
+                "model": model,
+                "kode": kode,
+                "pesan": e.message
+            })
+
+            # Coba model berikutnya
+            if kode in error_fallback:
+                continue
+
+            # Kesalahan permanen
+            return {
+                "berhasil": False,
+                "model": model,
+                "response": None,
+                "error": daftar_error
+            }
+
+        except Exception as e:
+
+            daftar_error.append({
+                "model": model,
+                "kode": "UNKNOWN",
+                "pesan": str(e)
+            })
+
+            continue
+
+    return {
+        "berhasil": False,
+        "model": None,
+        "response": None,
+        "error": daftar_error
+    }
+
+
 # ==================================
 # ARMN AI - STORY ENGINE
 # TAHAP 1
