@@ -246,14 +246,21 @@ Narasi harus cukup panjang untuk durasi yang diminta.
 Keluarkan JSON saja tanpa markdown.
 """
 
-# TOMBOL GENERATE
+
+# ==========================================
+# TOMBOL GENERATE STORY
+# ==========================================
+
 if st.button("✨ GENERATE STORY", use_container_width=True):
 
     if not judul.strip():
+
         st.warning("Masukkan judul cerita terlebih dahulu.")
 
     else:
+
         try:
+
             api_key = st.secrets["GEMINI_API_KEY"]
 
             client = genai.Client(api_key=api_key)
@@ -261,37 +268,32 @@ if st.button("✨ GENERATE STORY", use_container_width=True):
             with st.spinner(
                 "ARMN AI sedang menyusun cerita..."
             ):
-                
-with st.spinner("ARMN AI sedang bekerja..."):
 
-    prompt = buat_prompt()
+                # MEMBUAT PROMPT
+                prompt = buat_prompt()
 
-    hasil_ai = auto_gemini_engine(
-        client,
-        prompt
-    )
+                # MEMANGGIL AUTO GEMINI ENGINE
+                hasil_ai = auto_gemini_engine(
+                    client,
+                    prompt
+                )
 
-    if not hasil_ai["berhasil"]:
+                # JIKA SEMUA MODEL GAGAL
+                if not hasil_ai["berhasil"]:
 
-        st.error(
-            "Semua model AI gagal menghasilkan cerita."
-        )
+                    st.error(
+                        "Semua model Gemini gagal digunakan."
+                    )
 
-        with st.expander("Detail kesalahan"):
-            for err in hasil_ai["error"]:
-                st.write(err)
+                    with st.expander("Detail kesalahan"):
 
-        st.stop()
+                        for err in hasil_ai["error"]:
+                            st.write(err)
 
-    response = hasil_ai["response"]
+                    st.stop()
 
-    st.success(
-        "Berhasil menggunakan model: "
-        + hasil_ai["model"]
-    )
-
-    hasil = response.text.strip()
-
+                # MENGAMBIL HASIL MODEL
+                response = hasil_ai["response"]
 
                 hasil = response.text.strip()
 
@@ -300,17 +302,45 @@ with st.spinner("ARMN AI sedang bekerja..."):
                     r"^```(?:json)?\s*|\s*```$",
                     "",
                     hasil
-                )
+                ).strip()
 
+                # MEMBACA JSON
                 data = json.loads(hasil)
 
+                # MENYIMPAN HASIL
                 st.session_state["hasil_story"] = data
 
-        except Exception as e:
-            st.error(
-                "Gagal membuat cerita. Periksa API Key "
-                "atau koneksi server."
+                # MENYIMPAN NAMA MODEL
+                st.session_state["model_aktif"] = (
+                    hasil_ai["model"]
+                )
+
+            st.success(
+                "Story berhasil dibuat menggunakan "
+                + hasil_ai["model"]
             )
+
+        except KeyError:
+
+            st.error(
+                "GEMINI_API_KEY belum dipasang "
+                "di Streamlit Secrets."
+            )
+
+        except json.JSONDecodeError as e:
+
+            st.error(
+                "AI menghasilkan format JSON yang tidak valid."
+            )
+
+            st.code(str(e))
+
+        except Exception as e:
+
+            st.error(
+                "Terjadi kesalahan pada ARMN AI."
+            )
+
             st.code(str(e))
 
 # MENAMPILKAN HASIL
@@ -318,6 +348,10 @@ if "hasil_story" in st.session_state:
 
     data = st.session_state["hasil_story"]
 
+st.caption(
+    "AI Engine: "
+    + st.session_state.get("model_aktif", "Tidak diketahui")
+)
     st.markdown("---")
     st.header("📖 Hasil ARMN AI")
 
