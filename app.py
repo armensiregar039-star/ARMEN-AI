@@ -261,10 +261,37 @@ if st.button("✨ GENERATE STORY", use_container_width=True):
             with st.spinner(
                 "ARMN AI sedang menyusun cerita..."
             ):
-                response = client.models.generate_content(
-                    model="gemini-3.8-flash",
-                    contents=buat_prompt()
-                )
+                
+with st.spinner("ARMN AI sedang bekerja..."):
+
+    prompt = buat_prompt()
+
+    hasil_ai = auto_gemini_engine(
+        client,
+        prompt
+    )
+
+    if not hasil_ai["berhasil"]:
+
+        st.error(
+            "Semua model AI gagal menghasilkan cerita."
+        )
+
+        with st.expander("Detail kesalahan"):
+            for err in hasil_ai["error"]:
+                st.write(err)
+
+        st.stop()
+
+    response = hasil_ai["response"]
+
+    st.success(
+        "Berhasil menggunakan model: "
+        + hasil_ai["model"]
+    )
+
+    hasil = response.text.strip()
+
 
                 hasil = response.text.strip()
 
