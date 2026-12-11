@@ -321,7 +321,7 @@ def jalankan_job(jid, api_key, p):
     model_buruk = set()
     model_dipakai = set()
     try:
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta", timeout=TIMEOUT_MS))
         if not hasattr(client, "interactions"):
             raise RuntimeError("Versi google-genai terlalu lama. Pasang google-genai>=2.25.0 di requirements.txt.")
 
@@ -546,7 +546,7 @@ if st.button("🔊 Dengarkan contoh suara"):
         cuplikan = pecah_teks(pertama["narasi"], 220)[0]
         with st.spinner("Membuat contoh suara..."):
             try:
-                client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+                client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta", timeout=TIMEOUT_MS))
                 if not hasattr(client, "interactions"):
                     raise RuntimeError("Versi google-genai terlalu lama. Pasang google-genai>=2.25.0.")
                 pcm, _ = panggil_tts(client, cuplikan, voice, style, [], set())
@@ -554,6 +554,21 @@ if st.button("🔊 Dengarkan contoh suara"):
                 st.audio(audio, format=MIME[ext])
             except Exception as e:
                 st.error(str(e))
+
+if st.button("🔍 Cek model suara yang tersedia"):
+    api_key = ambil_api_key()
+    if not api_key:
+        st.error("GEMINI_API_KEY belum dipasang di Streamlit Secrets.")
+    else:
+        try:
+            c = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta"))
+            nama = sorted(m.name for m in c.models.list() if "tts" in (m.name or "").lower())
+            if nama:
+                st.write(nama)
+            else:
+                st.warning("Tidak ada model TTS untuk API key ini.")
+        except Exception as e:
+            st.error(str(e))
 
 # ---------- 3. BUAT SUARA ----------
 st.subheader("3. Buat suara")
@@ -565,117 +580,4 @@ if st.button("🎙️ BUAT SUARA (MP3)", use_container_width=True, disabled=seda
         st.warning("Pilih atau upload naskah yang berisi narasi terlebih dahulu.")
     else:
         baru = mulai_job(api_key, {
-            "judul": judul_cerita, "adegan": adegan, "voice": voice,
-            "style": style, "paralel": paralel,
-        })
-        st.query_params["vjid"] = baru
-        st.rerun()
-
-
-@st.fragment(run_every=3)
-def panel_status(vjid):
-    j = ambil_job(vjid)
-    if not j:
-        return
-    if j["status"] != "running":
-        st.rerun()
-        return
-    st.progress(min(max(j["progress"], 0.0), 1.0), text=j["pesan"])
-    st.caption(
-        f"Sudah berjalan {int(time.time() - j['dibuat'])} detik. Kakak boleh keluar dari halaman ini; "
-        "proses tetap jalan. Buka lagi link yang sama (jangan hapus ?vjid=...) "
-        "atau pilih dari Riwayat suara di bawah."
-    )
-
-
-def baca_file(path):
-    try:
-        with open(path, "rb") as f:
-            return f.read()
-    except Exception:
-        return None
-
-
-def tampil_hasil(vjid, job):
-    m = job["hasil"]
-    folder = folder_job(vjid)
-    ext = m.get("format", "mp3")
-    st.header("🎧 Hasil Voice Engine")
-    st.caption(f"Suara: {m['suara']} • Model: {m['model']} • Durasi: {m['total_detik']:.0f} detik")
-
-    if ext != "mp3":
-        st.warning("Encoder MP3 tidak tersedia di server, jadi hasilnya disimpan sebagai WAV. "
-                   "Tambahkan lameenc ke requirements.txt untuk mendapatkan MP3.")
-    if m.get("adegan_gagal"):
-        st.warning("Adegan yang gagal diubah menjadi suara: "
-                   + ", ".join(map(str, m["adegan_gagal"])) + ". Buat ulang untuk melengkapinya.")
-        if job.get("detail"):
-            with st.expander("Detail kesalahan"):
-                for d in job["detail"]:
-                    st.write(d)
-
-    penuh = baca_file(os.path.join(folder, m["file_gabungan"]))
-    if penuh is None:
-        st.error("File audio sudah tidak ada di server (server dimulai ulang). Silakan buat ulang.")
-        return
-
-    st.markdown("### Narasi lengkap")
-    st.audio(penuh, format=MIME.get(ext, "audio/mpeg"))
-
-    d1, d2 = st.columns(2)
-    with d1:
-        st.download_button(
-            f"⬇️ Download narasi lengkap ({ext.upper()})", data=penuh,
-            file_name=m["file_gabungan"], mime=MIME.get(ext, "audio/mpeg"),
-            use_container_width=True,
-        )
-    with d2:
-        paket = baca_file(os.path.join(folder, "armn_voice.zip"))
-        if paket:
-            st.download_button(
-                "⬇️ Download semua (ZIP: per adegan + manifest)", data=paket,
-                file_name="armn_voice.zip", mime="application/zip",
-                use_container_width=True,
-            )
-
-    st.download_button(
-        "⬇️ Download manifest (armn_voice.json) untuk tahap video",
-        data=json.dumps(m, ensure_ascii=False, indent=2),
-        file_name="armn_voice.json", mime="application/json",
-        use_container_width=True,
-    )
-
-    if st.toggle("Tampilkan pemutar tiap adegan"):
-        for e in m["adegan"]:
-            with st.expander(f"Adegan {e['nomor']} • {e['durasi_detik']:.1f} detik"):
-                st.write(e["narasi"])
-                audio = baca_file(os.path.join(folder, e["file"]))
-                if audio:
-                    st.audio(audio, format=MIME.get(ext, "audio/mpeg"))
-
-
-if job:
-    st.markdown("---")
-    if job["status"] == "running":
-        st.subheader(f"⏳ Sedang dibuat: {job.get('judul', '')}")
-        panel_status(vjid)
-    elif job["status"] == "error":
-        st.error(job.get("error") or "Terjadi kesalahan pada Voice Engine.")
-        if job.get("detail"):
-            with st.expander("Detail kesalahan"):
-                for d in job["detail"]:
-                    st.write(d)
-    elif job.get("hasil"):
-        tampil_hasil(vjid, job)
-
-# ---------- RIWAYAT ----------
-daftar_r = riwayat_suara()
-if daftar_r:
-    st.markdown("---")
-    with st.expander("📂 Riwayat suara"):
-        for waktu, rid, rj in daftar_r:
-            status = {"running": "⏳", "done": "✅", "error": "⚠️"}.get(rj.get("status"), "")
-            label = f"{status} {rj.get('judul', '(tanpa judul)')} • {time.strftime('%d/%m %H:%M', time.localtime(waktu))}"
-            if st.button(label, key=f"riwayat_{rid}", use_container_width=True):
-                st.query_params["vjid"] = rid
-                st.rerun()
+     
