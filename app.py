@@ -108,41 +108,103 @@ def riwayat(maks=5):
 # ==========================================
 # MESIN GEMINI (fallback model, JSON langsung, tanpa thinking)
 # ==========================================
-def panggil_json(client, prompt, daftar_error, model_buruk):
+def _str(desc=""):
+    return {"type": "string"}
+
+
+SKEMA_KERANGKA = {
+    "type": "object",
+    "properties": {
+        "judul_youtube": {"type": "string"},
+        "deskripsi": {"type": "string"},
+        "hook": {"type": "string"},
+        "penutup": {"type": "string"},
+        "adegan": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"ringkasan": {"type": "string"}},
+                "required": ["ringkasan"],
+            },
+        },
+    },
+    "required": ["judul_youtube", "deskripsi", "hook", "penutup", "adegan"],
+}
+
+SKEMA_ADEGAN = {
+    "type": "object",
+    "properties": {
+        "narasi": {"type": "string"},
+        "visual": {"type": "string"},
+        "prompt_gambar": {"type": "string"},
+        "gerakan_kamera": {"type": "string"},
+    },
+    "required": ["narasi", "visual", "prompt_gambar", "gerakan_kamera"],
+}
+
+
+def baca_json(teks):
+    teks = re.sub(r"^```(?:json)?\s*|\s*```$", "", teks.strip()).strip()
+    try:
+        return json.loads(teks, strict=False)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", teks, re.S)
+        if m:
+            return json.loads(m.group(0), strict=False)
+        raise
+
+
+def _sekali(client, model, prompt, pakai_thinking, schema):
+    cfg = dict(
+        response_mime_type="application/json",
+        http_options=types.HttpOptions(timeout=TIMEOUT_MS),
+    )
+    if pakai_thinking:
+        cfg["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    if schema:
+        cfg["response_schema"] = schema
+    resp = client.models.generate_content(
+        model=model,
+        contents=prompt,
+        config=types.GenerateContentConfig(**cfg),
+    )
+    teks = (resp.text or "").strip()
+    if not teks:
+        alasan = ""
+        try:
+            alasan = str(resp.candidates[0].finish_reason)
+        except Exception:
+            pass
+        raise ValueError(f"Model tidak menghasilkan teks. {alasan}")
+    return baca_json(teks)
+
+
+def panggil_json(client, prompt, daftar_error, model_buruk, schema=None):
+    # urutan percobaan: (thinking dimatikan, pakai schema) -> turun bertahap bila ditolak (400)
+    varian = [(True, True), (False, True), (False, False)] if schema else [(True, False), (False, False)]
     for model in MODELS_GEMINI:
         if model in model_buruk:
             continue
-        for pakai_thinking in (True, False):
-            cfg = dict(
-                response_mime_type="application/json",
-                http_options=types.HttpOptions(timeout=TIMEOUT_MS),
-            )
-            if pakai_thinking:
-                cfg["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-            try:
-                resp = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(**cfg),
-                )
-                teks = (resp.text or "").strip()
-                if not teks:
-                    raise ValueError("Model tidak menghasilkan teks.")
-                teks = re.sub(r"^```(?:json)?\s*|\s*```$", "", teks).strip()
-                return json.loads(teks), model
-            except errors.APIError as e:
-                daftar_error.append(f"{model}: {e.code} {e.message}")
-                if e.code in (401, 403):
-                    raise RuntimeError("API key ditolak. Periksa GEMINI_API_KEY di Secrets.")
-                if e.code == 400 and pakai_thinking:
-                    continue  # coba lagi tanpa pengaturan thinking
-                if e.code == 404:
-                    model_buruk.add(model)
-                if e.code == 429:
-                    time.sleep(3)
-                break  # lanjut ke model berikutnya
-            except Exception as e:
-                daftar_error.append(f"{model}: {e}")
+        for pakai_thinking, pakai_schema in varian:
+            ganti_varian = False
+            for percobaan in range(2):
+                try:
+                    data = _sekali(client, model, prompt, pakai_thinking, schema if pakai_schema else None)
+                    return data, model
+                except errors.APIError as e:
+                    daftar_error.append(f"{model}: {e.code} {e.message}")
+                    if e.code in (401, 403):
+                        raise RuntimeError("API key ditolak. Periksa GEMINI_API_KEY di Secrets.")
+                    if e.code == 400:
+                        ganti_varian = True
+                        break
+                    if e.code == 404:
+                        model_buruk.add(model)
+                        break
+                    time.sleep(2 * (percobaan + 1))
+                except Exception as e:
+                    daftar_error.append(f"{model}: {e}")
+            if not ganti_varian:
                 break
     raise RuntimeError("Semua model Gemini gagal digunakan.")
 
@@ -210,6 +272,8 @@ ATURAN:
 1. Bahasa Indonesia alami, mengalir, nyambung dengan adegan sebelum dan sesudahnya.
 2. Jangan mengarang fakta sejarah. Jangan mengulang isi adegan lain.
 3. Narasi sekitar 70-80 kata (kira-kira {DETIK_PER_ADEGAN} detik dibaca).
+4. Jika mengutip ayat Al-Qur'an atau hadis, kutip hanya yang kamu yakin benar dan sebutkan sumbernya. Jika ragu, ceritakan maknanya saja tanpa mengutip.
+5. Hindari tanda kutip ganda di dalam narasi; gunakan tanda kutip tunggal.
 
 FORMAT JSON:
 {{
@@ -239,7 +303,7 @@ def jalankan_job(jid, api_key, p):
         n = max(2, int(p["durasi"].split()[0]) * 2)
 
         update_job(jid, pesan="Menyusun kerangka cerita...", progress=0.05)
-        kerangka, m = panggil_json(client, prompt_kerangka(p, n), daftar_error, model_buruk)
+        kerangka, m = panggil_json(client, prompt_kerangka(p, n), daftar_error, model_buruk, SKEMA_KERANGKA)
         model_dipakai.add(m)
 
         adegan_k = kerangka.get("adegan") or []
@@ -255,7 +319,7 @@ def jalankan_job(jid, api_key, p):
         update_job(jid, pesan=f"Menulis {total} adegan secara bersamaan...", progress=0.15)
 
         def kerja(i):
-            return panggil_json(client, prompt_adegan(p, kerangka, i), daftar_error, model_buruk)
+            return panggil_json(client, prompt_adegan(p, kerangka, i), daftar_error, model_buruk, SKEMA_ADEGAN)
 
         selesai = 0
         with ThreadPoolExecutor(max_workers=MAKS_PARALEL) as ex:
@@ -274,6 +338,17 @@ def jalankan_job(jid, api_key, p):
                     pesan=f"Adegan selesai: {selesai} dari {total}",
                     progress=0.15 + 0.8 * selesai / total,
                 )
+
+        if gagal:
+            update_job(jid, pesan="Mengulang adegan yang gagal...")
+            for nomor in list(gagal):
+                try:
+                    data, m = kerja(nomor - 1)
+                    hasil_adegan[nomor - 1] = data
+                    model_dipakai.add(m)
+                    gagal.remove(nomor)
+                except Exception:
+                    pass
 
         if len(gagal) == total:
             raise RuntimeError("Semua adegan gagal dibuat.")
@@ -308,6 +383,7 @@ def jalankan_job(jid, api_key, p):
             hasil=hasil,
             model=", ".join(sorted(model_dipakai)),
             gagal=sorted(gagal),
+            detail=daftar_error[-8:],
         )
     except Exception as e:
         update_job(
@@ -446,6 +522,10 @@ def tampil_hasil(job):
             + ", ".join(str(x) for x in job["gagal"])
             + ". Buat ulang untuk melengkapinya."
         )
+        if job.get("detail"):
+            with st.expander("Detail kesalahan"):
+                for d in job["detail"]:
+                    st.write(d)
 
     st.subheader(data["judul_youtube"])
 
