@@ -559,8 +559,7 @@ if st.button("🎨 Buat contoh gambar (adegan pertama)"):
         with st.spinner("Membuat contoh gambar..."):
             try:
                 client = buat_klien(api_key)
-                gambar, model = buat_gambar_adegan(client = buat_klien(api_key)
-                gambar, model = buat_gambar_adegan(client, pertama, setelan, [], set())
+gambar, model = buat_gambar_adegan(client, pertama, setelan, [], set())
                 st.image(gambar, caption=f"Contoh adegan 1 • {model}")
             except Exception as e:
                 st.error(str(e))
