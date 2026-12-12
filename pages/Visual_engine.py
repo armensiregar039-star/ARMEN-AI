@@ -41,7 +41,7 @@ GAYA_VISUAL = {
     "Ilustrasi hangat ala buku cerita": "warm storybook illustration, soft colors, gentle lighting, hand-painted look",
 }
 
-TIMEOUT_MS = 120_000
+TIMEOUT_MS = 60_000  # Batas waktu satu permintaan gambar (60 detik).
 ASPEK = "16:9"
 
 ATURAN_UMUM = "16:9 widescreen composition. No text, no letters, no captions, no watermark, no logo."
@@ -206,7 +206,7 @@ def panggil_gambar(client, prompt, daftar_model, ukuran, daftar_error, model_bur
             if pakai_ukuran:
                 fmt["image_size"] = ukuran
             ganti_varian = False
-            for percobaan in range(3):
+            for percobaan in range(2):
                 try:
                     it = client.interactions.create(model=model, input=prompt, response_format=fmt)
                     out = getattr(it, "output_image", None)
@@ -226,13 +226,17 @@ def panggil_gambar(client, prompt, daftar_model, ukuran, daftar_error, model_bur
                     if e.code == 404:
                         model_buruk.add(model)
                         break
-                    time.sleep(4 * (percobaan + 1))
+                    time.sleep(2 * (percobaan + 1))
                 except Exception as e:
                     daftar_error.append(f"{model}: {e}")
                     time.sleep(2)
             if not ganti_varian:
                 break
-    raise RuntimeError("Semua model gambar gagal digunakan.")
+    ringkasan = " | ".join(str(x) for x in daftar_error[-3:])
+    pesan = "Semua model gambar gagal digunakan."
+    if ringkasan:
+        pesan += " Kesalahan terakhir: " + ringkasan
+    raise RuntimeError(pesan)
 
 
 def buat_gambar_adegan(client, item, setelan, daftar_error, model_buruk):
@@ -294,14 +298,28 @@ def jalankan_job(jid, api_key, p):
 
         hasil = {}
         gagal = []
+        detail_gagal = {}
         selesai = 0
-        update_job(jid, pesan=f"Membuat {total} ilustrasi...", progress=0.03)
+        update_job(
+            jid,
+            pesan=f"Menyiapkan {total} ilustrasi...",
+            progress=0.03,
+            detail=[],
+        )
 
         def kerja(a):
-            data, model = buat_gambar_adegan(client, a, setelan, daftar_error, model_buruk)
-            nama = f"adegan_{a['nomor']:02d}.jpg"
+            nomor = a["nomor"]
+            update_job(
+                jid,
+                pesan=f"Sedang membuat ilustrasi adegan {nomor} dari {total}...",
+                detail=daftar_error[-4:],
+            )
+            data, model = buat_gambar_adegan(
+                client, a, setelan, daftar_error, model_buruk
+            )
+            nama = f"adegan_{nomor:02d}.jpg"
             ukuran_px = simpan_jpeg(data, os.path.join(folder, nama))
-            return a["nomor"], nama, model, ukuran_px
+            return nomor, nama, model, ukuran_px
 
         with ThreadPoolExecutor(max_workers=p["paralel"]) as ex:
             futures = {ex.submit(kerja, a): a["nomor"] for a in adegan}
@@ -315,8 +333,9 @@ def jalankan_job(jid, api_key, p):
                         n, nama, model, ukuran_px = f.result()
                         hasil[n] = (nama, model, ukuran_px)
                         model_dipakai.add(model)
-                    except Exception:
+                    except Exception as exc:
                         gagal.append(nomor)
+                        detail_gagal[nomor] = str(exc)
                     selesai += 1
                     update_job(
                         jid,
@@ -325,7 +344,11 @@ def jalankan_job(jid, api_key, p):
                     )
 
         if gagal:
-            update_job(jid, pesan="Mengulang ilustrasi yang gagal...")
+            update_job(
+                jid,
+                pesan=f"Mengulang {len(gagal)} ilustrasi yang gagal (satu kali)...",
+                detail=daftar_error[-6:],
+            )
             peta = {a["nomor"]: a for a in adegan}
             for nomor in list(gagal):
                 try:
@@ -333,11 +356,18 @@ def jalankan_job(jid, api_key, p):
                     hasil[n] = (nama, model, ukuran_px)
                     model_dipakai.add(model)
                     gagal.remove(nomor)
-                except Exception:
-                    pass
+                    detail_gagal.pop(nomor, None)
+                except Exception as exc:
+                    detail_gagal[nomor] = str(exc)
 
         if not hasil:
-            raise RuntimeError("Semua ilustrasi gagal dibuat.")
+            rincian = " | ".join(
+                f"Adegan {n}: {pesan}" for n, pesan in sorted(detail_gagal.items())
+            )
+            raise RuntimeError(
+                "Semua ilustrasi gagal dibuat."
+                + (f" Rincian: {rincian}" if rincian else "")
+            )
 
         entri = []
         for a in semua:
@@ -360,7 +390,18 @@ def jalankan_job(jid, api_key, p):
             "gagal": sorted(gagal),
         }
         tulis_paket(folder, manifest)
-        update_job(jid, status="done", progress=1.0, pesan="Selesai", hasil=manifest, detail=daftar_error[-8:])
+        ringkasan_gagal = [
+            f"Adegan {n}: {detail_gagal.get(n, 'Gagal dibuat.')}"
+            for n in sorted(gagal)
+        ]
+        update_job(
+            jid,
+            status="done",
+            progress=1.0,
+            pesan="Selesai",
+            hasil=manifest,
+            detail=(daftar_error[-6:] + ringkasan_gagal)[-10:],
+        )
     except Exception as e:
         update_job(jid, status="error", error=str(e), detail=daftar_error[-8:])
 
@@ -414,22 +455,7 @@ def baca_file(path):
 
 
 # ===== TAMPILAN =====
-st.markdown("""
-<style>
-#MainMenu, footer, .stAppDeployButton, div[class*="viewerBadge"] {
-    visibility: hidden !important; display: none !important;
-}
-.stApp { background: #0b1726; color: white; }
-.block-container { max-width: 1100px; padding-top: 2rem; }
-h1, h2, h3, p, label { color: white !important; }
-div.stButton > button {
-    background: #087a55; color: white; border: none;
-    border-radius: 10px; height: 48px; font-weight: bold;
-}
-div.stButton > button:hover { background: #0a9b6b; color: white; }
-div.stButton > button:disabled { background: #3a4a5a; color: #aaa; }
-</style>
-""", unsafe_allow_html=True)
+st.markdown(""" <style> #MainMenu, footer, .stAppDeployButton, div[class*="viewerBadge"] { visibility: hidden !important; display: none !important; } .stApp { background: #0b1726; color: white; } .block-container { max-width: 1100px; padding-top: 2rem; } h1, h2, h3, p, label { color: white !important; } div.stButton > button { background: #087a55; color: white; border: none; border-radius: 10px; height: 48px; font-weight: bold; } div.stButton > button:hover { background: #0a9b6b; color: white; } div.stButton > button:disabled { background: #3a4a5a; color: #aaa; } </style> """, unsafe_allow_html=True)
 
 st.title("🖼️ ARMN AI: Visual Engine")
 st.caption("TAHAP 3: ADEGAN MENJADI ILUSTRASI")
@@ -494,8 +520,11 @@ hindari_wajah = st.toggle(
     help="Disarankan untuk kisah Islami: nabi dan sahabat tidak digambarkan wajahnya.",
 )
 with st.expander("Pengaturan lanjutan"):
-    paralel = st.slider("Gambar dibuat bersamaan", 1, 3, 2,
-                        help="Turunkan ke 1 kalau sering muncul error 429 (terlalu banyak permintaan).")
+    paralel = st.slider(
+        "Gambar dibuat bersamaan",
+        1, 3, 1,
+        help="Disarankan 1 agar permintaan API lebih stabil. Naikkan hanya jika akun/API mendukung permintaan paralel.",
+    )
 
 setelan = {
     "gaya": GAYA_VISUAL[nama_gaya],
@@ -530,6 +559,7 @@ if st.button("🎨 Buat contoh gambar (adegan pertama)"):
         with st.spinner("Membuat contoh gambar..."):
             try:
                 client = buat_klien(api_key)
+                gambar, model = buat_gambar_adegan(client = buat_klien(api_key)
                 gambar, model = buat_gambar_adegan(client, pertama, setelan, [], set())
                 st.image(gambar, caption=f"Contoh adegan 1 • {model}")
             except Exception as e:
@@ -561,12 +591,13 @@ def panel_status(ijid):
         return
     st.progress(min(max(j["progress"], 0.0), 1.0), text=j["pesan"])
     st.caption(
-        f"Sudah berjalan {int(time.time() - j['dibuat'])} detik. Kakak boleh keluar dari halaman ini; "
-        "proses tetap jalan. Buka lagi link yang sama (jangan hapus ?ijid=...) "
-        "atau pilih dari Riwayat ilustrasi di bawah."
+        f"Sudah berjalan {int(time.time() - j['dibuat'])} detik. Jika satu adegan sedang diproses, "
+        "permintaan gambar dapat memerlukan waktu hingga sekitar 60 detik per percobaan. "
+        "Kakak boleh keluar dari halaman ini; proses tetap berjalan selama server aktif. "
+        "Buka lagi link yang sama (jangan hapus ?ijid=...) atau pilih dari Riwayat ilustrasi di bawah."
     )
-    for d in (j.get("detail") or [])[-3:]:
-        st.caption("Catatan: " + str(d)[:300])
+    for d in (j.get("detail") or [])[-4:]:
+        st.caption("Catatan: " + str(d)[:400])
 
 
 def tampil_hasil(ijid, job):
