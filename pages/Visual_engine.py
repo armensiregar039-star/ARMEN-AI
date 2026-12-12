@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 import zipfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import streamlit as st
 from google import genai
@@ -41,7 +41,7 @@ GAYA_VISUAL = {
     "Ilustrasi hangat ala buku cerita": "warm storybook illustration, soft colors, gentle lighting, hand-painted look",
 }
 
-TIMEOUT_MS = 300_000
+TIMEOUT_MS = 120_000
 ASPEK = "16:9"
 
 ATURAN_UMUM = "16:9 widescreen composition. No text, no letters, no captions, no watermark, no logo."
@@ -305,20 +305,24 @@ def jalankan_job(jid, api_key, p):
 
         with ThreadPoolExecutor(max_workers=p["paralel"]) as ex:
             futures = {ex.submit(kerja, a): a["nomor"] for a in adegan}
-            for f in as_completed(futures):
-                nomor = futures[f]
-                try:
-                    n, nama, model, ukuran_px = f.result()
-                    hasil[n] = (nama, model, ukuran_px)
-                    model_dipakai.add(model)
-                except Exception:
-                    gagal.append(nomor)
-                selesai += 1
-                update_job(
-                    jid,
-                    pesan=f"Ilustrasi selesai: {selesai} dari {total}",
-                    progress=0.03 + 0.92 * selesai / total,
-                )
+            menunggu = set(futures)
+            while menunggu:
+                selesai_now, menunggu = wait(menunggu, timeout=5, return_when=FIRST_COMPLETED)
+                update_job(jid, detail=daftar_error[-4:])
+                for f in selesai_now:
+                    nomor = futures[f]
+                    try:
+                        n, nama, model, ukuran_px = f.result()
+                        hasil[n] = (nama, model, ukuran_px)
+                        model_dipakai.add(model)
+                    except Exception:
+                        gagal.append(nomor)
+                    selesai += 1
+                    update_job(
+                        jid,
+                        pesan=f"Ilustrasi selesai: {selesai} dari {total}",
+                        progress=0.03 + 0.92 * selesai / total,
+                    )
 
         if gagal:
             update_job(jid, pesan="Mengulang ilustrasi yang gagal...")
@@ -561,6 +565,8 @@ def panel_status(ijid):
         "proses tetap jalan. Buka lagi link yang sama (jangan hapus ?ijid=...) "
         "atau pilih dari Riwayat ilustrasi di bawah."
     )
+    for d in (j.get("detail") or [])[-3:]:
+        st.caption("Catatan: " + str(d)[:300])
 
 
 def tampil_hasil(ijid, job):
