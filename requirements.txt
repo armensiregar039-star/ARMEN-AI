@@ -2,4 +2,4 @@ streamlit>=1.37
 google-genai>=2.25.0
 lameenc
 imageio-ffmpeg
-Pillow
+pillow>=10.1
